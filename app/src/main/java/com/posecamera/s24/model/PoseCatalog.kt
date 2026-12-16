@@ -6,7 +6,8 @@ import com.posecamera.s24.R
 enum class PosePack(val label: String) {
     EDITORIAL("Editorial"),
     STREET("Street"),
-    COUPLES("Couples")
+    COUPLES("Couples"),
+    MY_POSES("My Poses")
 }
 
 data class PoseTemplate(
@@ -14,7 +15,8 @@ data class PoseTemplate(
     val name: String,
     val tip: String,
     val pack: PosePack,
-    @DrawableRes val drawableRes: Int? = null
+    @DrawableRes val drawableRes: Int? = null,
+    val filePath: String? = null
 )
 
 object PoseCatalog {
@@ -124,7 +126,9 @@ object PoseCatalog {
         )
     )
 
-    fun byId(id: String): PoseTemplate? = allPoses.find { it.id == id }
+    fun byId(id: String, customPoses: List<PoseTemplate> = emptyList()): PoseTemplate? =
+        customPoses.find { it.id == id } ?: allPoses.find { it.id == id }
 
-    fun posesForPack(pack: PosePack): List<PoseTemplate> = allPoses.filter { it.pack == pack }
+    fun posesForPack(pack: PosePack, customPoses: List<PoseTemplate> = emptyList()): List<PoseTemplate> =
+        if (pack == PosePack.MY_POSES) customPoses else allPoses.filter { it.pack == pack }
 }

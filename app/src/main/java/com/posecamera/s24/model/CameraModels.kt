@@ -39,7 +39,8 @@ data class OverlayTransform(
     val scale: Float = 1f,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
-    val isMirrored: Boolean = false
+    val isMirrored: Boolean = false,
+    val isDarkOutline: Boolean = false
 )
 
 data class LevelState(
@@ -53,6 +54,9 @@ data class CameraUiState(
     val zoomRatio: Float = 1f,
     val minZoom: Float = 0.6f,
     val maxZoom: Float = 10f,
+    val exposureIndex: Int = 0,
+    val minExposure: Int = -6,
+    val maxExposure: Int = 6,
     val flash: FlashOption = FlashOption.OFF,
     val timer: TimerOption = TimerOption.OFF,
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
@@ -61,6 +65,7 @@ data class CameraUiState(
     val activePreset: PosePreset = PosePreset.TEMPLATE,
     val selectedPack: PosePack = PosePack.EDITORIAL,
     val selectedPoseId: String = "editorial_jawline",
+    val myPoses: List<PoseTemplate> = emptyList(),
     val ghostImageUri: Uri? = null,
     val customStrokes: List<List<NormalizedPoint>> = emptyList(),
     val isDrawingPose: Boolean = false,

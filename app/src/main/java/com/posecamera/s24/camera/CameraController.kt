@@ -41,6 +41,7 @@ class CameraController(private val context: Context) {
         flash: FlashOption,
         requestedZoom: Float,
         onZoomBoundsChanged: (minZoom: Float, maxZoom: Float, currentZoom: Float) -> Unit,
+        onExposureBoundsChanged: (minExp: Int, maxExp: Int) -> Unit = { _, _ -> },
         onError: (Throwable) -> Unit
     ) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -104,6 +105,9 @@ class CameraController(private val context: Context) {
                 val clamped = requestedZoom.coerceIn(minZ, maxZ)
                 boundCamera.cameraControl.setZoomRatio(clamped)
                 onZoomBoundsChanged(minZ, maxZ, clamped)
+
+                val expRange = boundCamera.cameraInfo.exposureState.exposureCompensationRange
+                onExposureBoundsChanged(expRange.lower, expRange.upper)
             } catch (t: Throwable) {
                 onError(t)
             }
@@ -133,6 +137,14 @@ class CameraController(private val context: Context) {
 
     fun setFlashMode(flash: FlashOption) {
         imageCapture?.flashMode = flash.cameraXMode
+    }
+
+    fun setExposureIndex(index: Int): Int {
+        val cam = camera ?: return index
+        val range = cam.cameraInfo.exposureState.exposureCompensationRange
+        val clamped = index.coerceIn(range.lower, range.upper)
+        cam.cameraControl.setExposureCompensationIndex(clamped)
+        return clamped
     }
 
     fun focusAtPoint(previewView: PreviewView, x: Float, y: Float) {

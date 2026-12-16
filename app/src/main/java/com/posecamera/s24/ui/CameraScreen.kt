@@ -3,6 +3,7 @@ package com.posecamera.s24.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,9 +39,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashAuto
@@ -56,7 +59,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -107,6 +112,7 @@ import com.posecamera.s24.model.PoseTemplate
 import com.posecamera.s24.model.TimerOption
 import com.posecamera.s24.sensor.rememberLevelState
 import com.posecamera.s24.storage.CustomPoseStore
+import com.posecamera.s24.storage.MyPosesStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -114,7 +120,7 @@ private const val IDLE_TIMEOUT_MS = 180_000L
 private const val IDLE_WARNING_WINDOW_MS = 30_000L
 
 @Composable
-fun CameraScreen() {
+fun CameraScreen(remoteShutterTrigger: Int = 0) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -164,21 +170,34 @@ fun CameraScreen() {
     var aiConfig by remember(context) { mutableStateOf(AiConfigStore.load(context)) }
     var showShutterFlash by remember { mutableStateOf(false) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var evTick by remember { mutableStateOf(0) }
+    var showEvSlider by remember { mutableStateOf(false) }
+    var lockedBgBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var extractSourceUri by remember { mutableStateOf<Uri?>(null) }
     var lastActivityMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var isCameraSleeping by remember { mutableStateOf(false) }
     var idleWarningSeconds by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
-        val saved = CustomPoseStore.loadStrokes(context)
-        if (saved.isNotEmpty()) {
-            uiState = uiState.copy(customStrokes = saved)
-        }
+        val savedStrokes = CustomPoseStore.loadStrokes(context)
+        val savedMyPoses = MyPosesStore.loadMyPoses(context)
+        uiState = uiState.copy(
+            customStrokes = if (savedStrokes.isNotEmpty()) savedStrokes else uiState.customStrokes,
+            myPoses = savedMyPoses
+        )
     }
 
-    LaunchedEffect(focusPoint) {
-        if (focusPoint != null) {
-            delay(1200L)
-            focusPoint = null
+    LaunchedEffect(focusPoint, evTick) {
+        if (focusPoint != null || evTick > 0) {
+            if (focusPoint != null) {
+                showEvSlider = true
+                delay(1200L)
+                focusPoint = null
+                delay(1800L)
+            } else {
+                delay(2800L)
+            }
+            showEvSlider = false
         }
     }
 
@@ -203,6 +222,14 @@ fun CameraScreen() {
         }
     }
 
+    val pickExtractImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            extractSourceUri = uri
+        }
+    }
+
     // Re-bind or unbind CameraX whenever lens, aspect ratio, or sleep state changes
     LaunchedEffect(uiState.isFrontCamera, uiState.aspectRatio, isCameraSleeping) {
         if (isCameraSleeping) {
@@ -220,6 +247,13 @@ fun CameraScreen() {
                         minZoom = minZ,
                         maxZoom = maxZ,
                         zoomRatio = currentZ
+                    )
+                },
+                onExposureBoundsChanged = { minE, maxE ->
+                    uiState = uiState.copy(
+                        minExposure = minE,
+                        maxExposure = maxE,
+                        exposureIndex = 0
                     )
                 },
                 onError = { err ->
@@ -293,6 +327,18 @@ fun CameraScreen() {
         }
     }
 
+    LaunchedEffect(remoteShutterTrigger) {
+        if (remoteShutterTrigger > 0) {
+            lastActivityMs = System.currentTimeMillis()
+            idleWarningSeconds = 0
+            if (isCameraSleeping) {
+                isCameraSleeping = false
+            } else {
+                triggerCapture()
+            }
+        }
+    }
+
     fun runAiAnalysis() {
         val currentConfig = aiConfig
         if (currentConfig.apiKey.isBlank() || currentConfig.baseUrl.isBlank() || currentConfig.model.isBlank()) {
@@ -353,6 +399,7 @@ fun CameraScreen() {
             aspectRatio = uiState.aspectRatio,
             showGrid = uiState.showGrid,
             showLevel = uiState.showLevel,
+            isBgLocked = lockedBgBitmap != null,
             onFlashToggle = {
                 val next = when (uiState.flash) {
                     FlashOption.OFF -> FlashOption.ON
@@ -379,7 +426,14 @@ fun CameraScreen() {
                 uiState = uiState.copy(aspectRatio = next)
             },
             onGridToggle = { uiState = uiState.copy(showGrid = !uiState.showGrid) },
-            onLevelToggle = { uiState = uiState.copy(showLevel = !uiState.showLevel) }
+            onLevelToggle = { uiState = uiState.copy(showLevel = !uiState.showLevel) },
+            onToggleLockBg = {
+                lockedBgBitmap = if (lockedBgBitmap != null) {
+                    null
+                } else {
+                    previewView.bitmap
+                }
+            }
         )
 
         // Viewfinder + Overlay Stack
@@ -425,7 +479,9 @@ fun CameraScreen() {
                 PoseOverlayCanvas(
                     preset = uiState.activePreset,
                     selectedPoseId = uiState.selectedPoseId,
+                    customPoses = uiState.myPoses,
                     ghostImageUri = uiState.ghostImageUri,
+                    lockedBgBitmap = lockedBgBitmap,
                     customStrokes = uiState.customStrokes,
                     transform = uiState.overlayTransform,
                     isEditingOverlay = uiState.isOverlayEditing,
@@ -516,6 +572,64 @@ fun CameraScreen() {
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            } else if (lockedBgBitmap != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(18.dp))
+                        .clickable { lockedBgBitmap = null }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "BG Locked · Stranger Mode (Tap to unlock)",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            // EV Brightness slider shown on tap-to-focus
+            if (showEvSlider && uiState.maxExposure > uiState.minExposure) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 52.dp, end = 12.dp)
+                        .width(170.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.WbSunny,
+                        contentDescription = "Exposure",
+                        tint = Color(0xFFFACC15),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Slider(
+                        value = uiState.exposureIndex.toFloat(),
+                        onValueChange = { raw ->
+                            val idx = raw.roundToInt()
+                            val applied = cameraController.setExposureIndex(idx)
+                            uiState = uiState.copy(exposureIndex = applied)
+                            evTick++
+                        },
+                        valueRange = uiState.minExposure.toFloat()..uiState.maxExposure.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFFFACC15),
+                            activeTrackColor = Color(0xFFFACC15),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(26.dp)
+                            .padding(start = 4.dp)
+                    )
+                }
             }
 
             // Lens / Zoom Pills + Zoom Slider (S24 Ultra 0.6x / 1x / 3x / 5x+)
@@ -578,6 +692,13 @@ fun CameraScreen() {
                                 overlayTransform = uiState.overlayTransform.copy(opacity = op)
                             )
                         },
+                        onToggleDarkOutline = {
+                            uiState = uiState.copy(
+                                overlayTransform = uiState.overlayTransform.copy(
+                                    isDarkOutline = !uiState.overlayTransform.isDarkOutline
+                                )
+                            )
+                        },
                         onToggleEditOverlay = {
                             uiState = uiState.copy(isOverlayEditing = !uiState.isOverlayEditing)
                         },
@@ -596,6 +717,11 @@ fun CameraScreen() {
                         },
                         onResetTransform = {
                             uiState = uiState.copy(overlayTransform = OverlayTransform())
+                        },
+                        onExtractPoseFromPhoto = {
+                            pickExtractImageLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
                         },
                         onPickGhostImage = {
                             pickGhostImageLauncher.launch(
@@ -620,6 +746,7 @@ fun CameraScreen() {
             activePreset = uiState.activePreset,
             selectedPack = uiState.selectedPack,
             selectedPoseId = uiState.selectedPoseId,
+            myPoses = uiState.myPoses,
             hasGhostImage = uiState.ghostImageUri != null,
             onOpenPacks = { showPoseLibrary = true },
             onOpenAi = { runAiAnalysis() },
@@ -754,6 +881,7 @@ fun CameraScreen() {
         PoseLibrarySheet(
             currentPack = uiState.selectedPack,
             selectedPoseId = uiState.selectedPoseId,
+            myPoses = uiState.myPoses,
             onSelectPose = { pose ->
                 showPoseLibrary = false
                 uiState = uiState.copy(
@@ -762,10 +890,55 @@ fun CameraScreen() {
                     selectedPoseId = pose.id,
                     isDrawingPose = false,
                     isOverlayEditing = false,
-                    overlayTransform = OverlayTransform(opacity = uiState.overlayTransform.opacity)
+                    overlayTransform = OverlayTransform(
+                        opacity = uiState.overlayTransform.opacity,
+                        isDarkOutline = uiState.overlayTransform.isDarkOutline
+                    )
+                )
+            },
+            onImportExtractPose = {
+                showPoseLibrary = false
+                pickExtractImageLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDeleteMyPose = { id ->
+                val remaining = MyPosesStore.deletePose(context, id)
+                uiState = uiState.copy(
+                    myPoses = remaining,
+                    selectedPoseId = if (uiState.selectedPoseId == id) {
+                        remaining.firstOrNull()?.id ?: "editorial_jawline"
+                    } else {
+                        uiState.selectedPoseId
+                    },
+                    selectedPack = if (uiState.selectedPoseId == id && remaining.isEmpty()) {
+                        PosePack.EDITORIAL
+                    } else {
+                        uiState.selectedPack
+                    }
                 )
             },
             onDismiss = { showPoseLibrary = false }
+        )
+    }
+
+    val pendingExtractUri = extractSourceUri
+    if (pendingExtractUri != null) {
+        ExtractPoseDialog(
+            sourceUri = pendingExtractUri,
+            defaultName = "My Pose #${uiState.myPoses.size + 1}",
+            onSaved = { savedPose ->
+                extractSourceUri = null
+                uiState = uiState.copy(
+                    myPoses = listOf(savedPose) + uiState.myPoses,
+                    activePreset = PosePreset.TEMPLATE,
+                    selectedPack = PosePack.MY_POSES,
+                    selectedPoseId = savedPose.id,
+                    isDrawingPose = false,
+                    isOverlayEditing = false
+                )
+            },
+            onDismiss = { extractSourceUri = null }
         )
     }
 
@@ -815,11 +988,13 @@ private fun TopControlsBar(
     aspectRatio: AspectRatioOption,
     showGrid: Boolean,
     showLevel: Boolean,
+    isBgLocked: Boolean,
     onFlashToggle: () -> Unit,
     onTimerToggle: () -> Unit,
     onAspectToggle: () -> Unit,
     onGridToggle: () -> Unit,
-    onLevelToggle: () -> Unit
+    onLevelToggle: () -> Unit,
+    onToggleLockBg: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -888,6 +1063,14 @@ private fun TopControlsBar(
                 Icons.Default.ScreenRotation,
                 contentDescription = "Level",
                 tint = if (showLevel) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.6f)
+            )
+        }
+
+        IconButton(onClick = onToggleLockBg) {
+            Icon(
+                Icons.Default.Wallpaper,
+                contentDescription = "Lock Background",
+                tint = if (isBgLocked) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.6f)
             )
         }
     }
@@ -1039,19 +1222,21 @@ private fun OverlayControlsStrip(
     isEditingOverlay: Boolean,
     isCustomDraw: Boolean,
     onOpacityChange: (Float) -> Unit,
+    onToggleDarkOutline: () -> Unit,
     onToggleEditOverlay: () -> Unit,
     onRedrawPose: () -> Unit,
     onMirrorToggle: () -> Unit,
     onResetTransform: () -> Unit,
+    onExtractPoseFromPhoto: () -> Unit,
     onPickGhostImage: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
+            .padding(horizontal = 10.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Opacity", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+        Text("Opacity", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
         Slider(
             value = transform.opacity,
             onValueChange = onOpacityChange,
@@ -1062,10 +1247,10 @@ private fun OverlayControlsStrip(
             ),
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 6.dp)
         )
         if (isCustomDraw) {
-            IconButton(onClick = onRedrawPose, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onRedrawPose, modifier = Modifier.size(32.dp)) {
                 Icon(
                     Icons.Default.Edit,
                     contentDescription = "Redraw pose",
@@ -1073,28 +1258,42 @@ private fun OverlayControlsStrip(
                 )
             }
         }
-        IconButton(onClick = onToggleEditOverlay, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onToggleDarkOutline, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Default.Contrast,
+                contentDescription = "Toggle white/black outline",
+                tint = if (transform.isDarkOutline) Color(0xFFFACC15) else Color.White
+            )
+        }
+        IconButton(onClick = onToggleEditOverlay, modifier = Modifier.size(32.dp)) {
             Icon(
                 if (isEditingOverlay) Icons.Default.OpenWith else Icons.Default.Lock,
                 contentDescription = if (isEditingOverlay) "Lock overlay" else "Move/resize overlay",
                 tint = if (isEditingOverlay) Color(0xFFFACC15) else Color.White.copy(alpha = 0.75f)
             )
         }
-        IconButton(onClick = onMirrorToggle, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onMirrorToggle, modifier = Modifier.size(32.dp)) {
             Icon(
                 Icons.Default.Flip,
                 contentDescription = "Mirror overlay",
                 tint = if (transform.isMirrored) Color(0xFF38BDF8) else Color.White
             )
         }
-        IconButton(onClick = onResetTransform, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onResetTransform, modifier = Modifier.size(32.dp)) {
             Icon(
                 Icons.Default.Refresh,
                 contentDescription = "Reset overlay",
                 tint = Color.White
             )
         }
-        IconButton(onClick = onPickGhostImage, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onExtractPoseFromPhoto, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Default.AutoFixHigh,
+                contentDescription = "Extract pose from photo",
+                tint = Color(0xFFC4B5FD)
+            )
+        }
+        IconButton(onClick = onPickGhostImage, modifier = Modifier.size(32.dp)) {
             Icon(
                 Icons.Default.Image,
                 contentDescription = "Import ghost photo",
@@ -1109,13 +1308,16 @@ private fun PosePresetRow(
     activePreset: PosePreset,
     selectedPack: PosePack,
     selectedPoseId: String,
+    myPoses: List<PoseTemplate>,
     hasGhostImage: Boolean,
     onOpenPacks: () -> Unit,
     onOpenAi: () -> Unit,
     onSelectTemplate: (PoseTemplate) -> Unit,
     onSelectPreset: (PosePreset) -> Unit
 ) {
-    val packPoses = remember(selectedPack) { PoseCatalog.posesForPack(selectedPack) }
+    val packPoses = remember(selectedPack, myPoses) {
+        PoseCatalog.posesForPack(selectedPack, myPoses)
+    }
 
     Row(
         modifier = Modifier

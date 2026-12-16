@@ -17,13 +17,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -51,11 +58,16 @@ import com.posecamera.s24.model.PoseTemplate
 fun PoseLibrarySheet(
     currentPack: PosePack,
     selectedPoseId: String,
+    myPoses: List<PoseTemplate>,
     onSelectPose: (PoseTemplate) -> Unit,
+    onImportExtractPose: () -> Unit,
+    onDeleteMyPose: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var activePack by remember(currentPack) { mutableStateOf(currentPack) }
-    val poses = remember(activePack) { PoseCatalog.posesForPack(activePack) }
+    val poses = remember(activePack, myPoses) {
+        PoseCatalog.posesForPack(activePack, myPoses)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -128,21 +140,64 @@ fun PoseLibrarySheet(
                     }
                 }
 
-                // 2-column live silhouette preview grid
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(poses, key = { it.id }) { pose ->
-                        val isSelected = pose.id == selectedPoseId
-                        PosePreviewCard(
-                            pose = pose,
-                            isSelected = isSelected,
-                            onClick = { onSelectPose(pose) }
+                if (activePack == PosePack.MY_POSES) {
+                    Button(
+                        onClick = onImportExtractPose,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF38BDF8),
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.AutoFixHigh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Extract Line-Art from Photo", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // 2-column live silhouette preview grid
+                if (activePack == PosePack.MY_POSES && poses.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No extracted poses yet. Tap \"Extract Line-Art from Photo\" above to turn any Instagram or reference photo into a reusable white pose overlay.",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 13.sp
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(poses, key = { it.id }) { pose ->
+                            val isSelected = pose.id == selectedPoseId
+                            PosePreviewCard(
+                                pose = pose,
+                                customPoses = myPoses,
+                                isSelected = isSelected,
+                                onDelete = if (pose.pack == PosePack.MY_POSES) {
+                                    { onDeleteMyPose(pose.id) }
+                                } else {
+                                    null
+                                },
+                                onClick = { onSelectPose(pose) }
+                            )
+                        }
                     }
                 }
             }
@@ -153,7 +208,9 @@ fun PoseLibrarySheet(
 @Composable
 private fun PosePreviewCard(
     pose: PoseTemplate,
+    customPoses: List<PoseTemplate>,
     isSelected: Boolean,
+    onDelete: (() -> Unit)?,
     onClick: () -> Unit
 ) {
     val borderColor = if (isSelected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.12f)
@@ -178,8 +235,27 @@ private fun PosePreviewCard(
             PoseOverlayArtwork(
                 poseId = pose.id,
                 transform = OverlayTransform(opacity = 0.92f),
+                customPoses = customPoses,
                 modifier = Modifier.fillMaxSize()
             )
+            if (onDelete != null) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete pose",
+                        tint = Color(0xFFF87171),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(8.dp))

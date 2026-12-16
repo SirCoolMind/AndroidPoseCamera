@@ -1,7 +1,9 @@
 package com.posecamera.s24.ui
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -28,12 +31,15 @@ import com.posecamera.s24.model.LevelState
 import com.posecamera.s24.model.NormalizedPoint
 import com.posecamera.s24.model.OverlayTransform
 import com.posecamera.s24.model.PosePreset
+import com.posecamera.s24.model.PoseTemplate
 
 @Composable
 fun PoseOverlayCanvas(
     preset: PosePreset,
     selectedPoseId: String,
+    customPoses: List<PoseTemplate> = emptyList(),
     ghostImageUri: Uri?,
+    lockedBgBitmap: Bitmap? = null,
     customStrokes: List<List<NormalizedPoint>>,
     transform: OverlayTransform,
     isEditingOverlay: Boolean,
@@ -105,6 +111,17 @@ fun PoseOverlayCanvas(
             .then(if (isDrawingPose) Modifier.background(Color.Black.copy(alpha = 0.28f)) else Modifier)
             .then(gestureModifier)
     ) {
+        // SOVS Background-Lock ("Stranger Mode") semi-transparent scene anchor
+        if (lockedBgBitmap != null && !isDrawingPose) {
+            Image(
+                bitmap = lockedBgBitmap.asImageBitmap(),
+                contentDescription = "Locked background guide",
+                contentScale = ContentScale.Crop,
+                alpha = 0.35f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         // Ghost reference photo layer
         if (preset == PosePreset.GHOST_IMAGE && ghostImageUri != null) {
             AsyncImage(
@@ -125,6 +142,7 @@ fun PoseOverlayCanvas(
             PoseOverlayArtwork(
                 poseId = selectedPoseId,
                 transform = transform,
+                customPoses = customPoses,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -207,8 +225,16 @@ private fun DrawScope.drawCustomStrokes(
     activeStroke: List<NormalizedPoint>,
     transform: OverlayTransform
 ) {
-    val strokeColor = Color.White.copy(alpha = transform.opacity)
-    val shadowColor = Color.Black.copy(alpha = transform.opacity * 0.35f)
+    val strokeColor = if (transform.isDarkOutline) {
+        Color.Black.copy(alpha = transform.opacity)
+    } else {
+        Color.White.copy(alpha = transform.opacity)
+    }
+    val shadowColor = if (transform.isDarkOutline) {
+        Color.White.copy(alpha = transform.opacity * 0.35f)
+    } else {
+        Color.Black.copy(alpha = transform.opacity * 0.35f)
+    }
     val strokePx = 2.4.dp.toPx()
     val cx = size.width / 2f
     val cy = size.height / 2f
