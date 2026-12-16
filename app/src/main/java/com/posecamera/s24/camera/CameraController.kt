@@ -110,6 +110,17 @@ class CameraController(private val context: Context) {
         }, ContextCompat.getMainExecutor(context))
     }
 
+    fun unbindCamera() {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener({
+            runCatching {
+                providerFuture.get().unbindAll()
+            }
+            camera = null
+            imageCapture = null
+        }, ContextCompat.getMainExecutor(context))
+    }
+
     fun setZoomRatio(ratio: Float): Float {
         val cam = camera ?: return ratio
         val zoomState = cam.cameraInfo.zoomState.value

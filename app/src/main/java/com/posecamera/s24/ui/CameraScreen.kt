@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -75,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +109,9 @@ import com.posecamera.s24.sensor.rememberLevelState
 import com.posecamera.s24.storage.CustomPoseStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private const val IDLE_TIMEOUT_MS = 180_000L
+private const val IDLE_WARNING_WINDOW_MS = 30_000L
 
 @Composable
 fun CameraScreen() {
@@ -158,6 +164,9 @@ fun CameraScreen() {
     var aiConfig by remember(context) { mutableStateOf(AiConfigStore.load(context)) }
     var showShutterFlash by remember { mutableStateOf(false) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var lastActivityMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var isCameraSleeping by remember { mutableStateOf(false) }
+    var idleWarningSeconds by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         val saved = CustomPoseStore.loadStrokes(context)
@@ -194,26 +203,59 @@ fun CameraScreen() {
         }
     }
 
-    // Re-bind CameraX whenever lens or aspect ratio changes
-    LaunchedEffect(uiState.isFrontCamera, uiState.aspectRatio) {
-        cameraController.bindCamera(
-            lifecycleOwner = lifecycleOwner,
-            previewView = previewView,
-            isFrontCamera = uiState.isFrontCamera,
-            aspectRatio = uiState.aspectRatio,
-            flash = uiState.flash,
-            requestedZoom = if (uiState.isFrontCamera) 1f else uiState.zoomRatio,
-            onZoomBoundsChanged = { minZ, maxZ, currentZ ->
-                uiState = uiState.copy(
-                    minZoom = minZ,
-                    maxZoom = maxZ,
-                    zoomRatio = currentZ
-                )
-            },
-            onError = { err ->
-                uiState = uiState.copy(statusMessage = err.localizedMessage ?: "Camera error")
+    // Re-bind or unbind CameraX whenever lens, aspect ratio, or sleep state changes
+    LaunchedEffect(uiState.isFrontCamera, uiState.aspectRatio, isCameraSleeping) {
+        if (isCameraSleeping) {
+            cameraController.unbindCamera()
+        } else {
+            cameraController.bindCamera(
+                lifecycleOwner = lifecycleOwner,
+                previewView = previewView,
+                isFrontCamera = uiState.isFrontCamera,
+                aspectRatio = uiState.aspectRatio,
+                flash = uiState.flash,
+                requestedZoom = if (uiState.isFrontCamera) 1f else uiState.zoomRatio,
+                onZoomBoundsChanged = { minZ, maxZ, currentZ ->
+                    uiState = uiState.copy(
+                        minZoom = minZ,
+                        maxZoom = maxZ,
+                        zoomRatio = currentZ
+                    )
+                },
+                onError = { err ->
+                    uiState = uiState.copy(statusMessage = err.localizedMessage ?: "Camera error")
+                }
+            )
+        }
+    }
+
+    // Monitor inactivity and turn off camera after IDLE_TIMEOUT_MS
+    LaunchedEffect(isCameraSleeping, uiState.countdownRemaining) {
+        if (isCameraSleeping) return@LaunchedEffect
+        while (true) {
+            delay(1000L)
+            if (uiState.countdownRemaining > 0) {
+                lastActivityMs = System.currentTimeMillis()
+                idleWarningSeconds = 0
+                continue
             }
-        )
+            val elapsed = System.currentTimeMillis() - lastActivityMs
+            when {
+                elapsed >= IDLE_TIMEOUT_MS -> {
+                    idleWarningSeconds = 0
+                    isCameraSleeping = true
+                    break
+                }
+
+                elapsed >= IDLE_TIMEOUT_MS - IDLE_WARNING_WINDOW_MS -> {
+                    idleWarningSeconds = ((IDLE_TIMEOUT_MS - elapsed) / 1000L).toInt().coerceAtLeast(1)
+                }
+
+                else -> {
+                    idleWarningSeconds = 0
+                }
+            }
+        }
     }
 
     fun triggerCapture() {
@@ -279,13 +321,31 @@ fun CameraScreen() {
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            lastActivityMs = System.currentTimeMillis()
+                            idleWarningSeconds = 0
+                            if (isCameraSleeping) {
+                                isCameraSleeping = false
+                            }
+                        }
+                    }
+                }
+            }
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         // Top Camera Bar
         TopControlsBar(
             flash = uiState.flash,
@@ -426,6 +486,34 @@ fun CameraScreen() {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.White.copy(alpha = 0.65f))
+                    )
+                }
+            }
+
+            // Pre-sleep warning banner at top of viewfinder
+            if (idleWarningSeconds > 0 && !isCameraSleeping) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xD978350F))
+                        .border(1.dp, Color(0xFFFBBF24), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = Color(0xFFFDE68A),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Camera turning off in ${idleWarningSeconds}s · Tap anywhere",
+                        color = Color(0xFFFEF3C7),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -596,6 +684,57 @@ fun CameraScreen() {
                     .align(Alignment.CenterHorizontally)
                     .padding(bottom = 4.dp)
             )
+        }
+        }
+
+        // Camera sleep popup overlay when inactive for 3 min
+        if (isCameraSleeping) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.84f))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF0F172A))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        Icons.Default.VideocamOff,
+                        contentDescription = "Camera paused",
+                        tint = Color(0xFFFBBF24),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = "Camera Turned Off",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Paused after 3 min of inactivity to save battery and prevent overheating.",
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            lastActivityMs = System.currentTimeMillis()
+                            idleWarningSeconds = 0
+                            isCameraSleeping = false
+                        }
+                    ) {
+                        Text("Resume Camera", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
     }
 
