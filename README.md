@@ -6,6 +6,23 @@ A native Android pose-overlay camera app inspired by SOVS / Pose Camera — desi
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><b>Live Editorial Overlay</b></td>
+    <td align="center"><b>Pose Packs Menu</b></td>
+    <td align="center"><b>AI Vision Pose Advisor</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/camera-overlay.png" width="240" alt="Live Editorial Overlay on S24 Ultra" /></td>
+    <td align="center"><img src="docs/screenshots/pose-packs.png" width="240" alt="Pose Packs Menu on S24 Ultra" /></td>
+    <td align="center"><img src="docs/screenshots/ai-advisor.png" width="240" alt="AI Vision Pose Advisor on S24 Ultra" /></td>
+  </tr>
+</table>
+
+---
+
 ## Features
 
 - **Curated Editorial Pose Packs (`Packs`)** — Visual 2-column preview menu with live line-art previews and posing tips:
